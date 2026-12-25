@@ -1,0 +1,59 @@
+# Two image builds, no deploy. Buildkite checks out this repo; the script does not clone or SSH.
+# Elastic agents on botium-development do not ship Docker, so the step runs in Debian with the
+# host socket mounted, same queue and plugin shape as cyara-botium-agentic-release-build.
+env:
+  AWS_REGISTRY_HOSTNAME: "760034230561.dkr.ecr.ap-southeast-2.amazonaws.com"
+  AWS_REGISTRY_REGION: "ap-southeast-2"
+
+steps:
+  - label: ":docker: Build and push develop image"
+    key: "build-develop-image"
+    # Jenkins develop job: tag develop-YYYYMMDD-HHMM-<build>, any non-release branch.
+    if: build.pull_request == false && build.branch !~ /^release\//
+    timeout_in_minutes: 180
+    agents:
+      queue: "botium-development"
+    plugins:
+      - docker#v5.13.0:
+          image: "debian:bookworm-slim"
+          always-pull: true
+          propagate-environment: true
+          mount-buildkite-agent: true
+          mount-ssh-agent: true
+          user: root
+          environment:
+            - "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"
+            - "GIT_SSH_COMMAND=ssh -o HostName=ssh.github.com -o Port=443 -o StrictHostKeyChecking=accept-new"
+          volumes:
+            - "/var/run/docker.sock:/var/run/docker.sock"
+            - "$BUILDKITE_BUILD_PATH:$BUILDKITE_BUILD_PATH"
+    command:
+      - apt-get update
+      - apt-get install -y --no-install-recommends ca-certificates git make awscli docker.io
+      - .buildkite/scripts/build-image.sh develop
+
+  - label: ":docker: Build and push release image"
+    key: "build-release-image"
+    # Jenkins release job: image tag is the branch. release/<suffix> is tagged <suffix> because Docker tags cannot contain '/'.
+    if: build.pull_request == false && build.branch =~ /^release\//
+    timeout_in_minutes: 180
+    agents:
+      queue: "botium-development"
+    plugins:
+      - docker#v5.13.0:
+          image: "debian:bookworm-slim"
+          always-pull: true
+          propagate-environment: true
+          mount-buildkite-agent: true
+          mount-ssh-agent: true
+          user: root
+          environment:
+            - "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"
+            - "GIT_SSH_COMMAND=ssh -o HostName=ssh.github.com -o Port=443 -o StrictHostKeyChecking=accept-new"
+          volumes:
+            - "/var/run/docker.sock:/var/run/docker.sock"
+            - "$BUILDKITE_BUILD_PATH:$BUILDKITE_BUILD_PATH"
+    command:
+      - apt-get update
+      - apt-get install -y --no-install-recommends ca-certificates git make awscli docker.io
+      - .buildkite/scripts/build-image.sh release
